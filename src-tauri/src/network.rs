@@ -111,15 +111,37 @@ pub async fn network_fetch(
 
 #[tauri::command]
 pub async fn network_get_system_proxy_url() -> Result<HashMap<String, String>, ()> {
-  let proxies = reqwest::get_system_proxy_map();
-  let mut mapped_proxies: HashMap<String, String> = HashMap::with_capacity(proxies.len());
+  #[cfg(windows)]
+  {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
 
-  for (key, value) in proxies {
-    mapped_proxies.insert(key.clone(), match value {
-      reqwest::ProxyScheme::Http { host, .. } => host.to_string(),
-      reqwest::ProxyScheme::Https { host, .. } => host.to_string(),
-    });
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = hkcu
+      .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+      .map_err(|_| ())?;
+    let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    if enabled != 1 {
+      return Ok(HashMap::new());
+    }
+    let server: String = key.get_value("ProxyServer").map_err(|_| ())?;
+
+    let mut mapped_proxies: HashMap<String, String> = HashMap::new();
+    for part in server.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+      match part.split_once('=') {
+        Some((scheme, host)) => {
+          mapped_proxies.insert(scheme.trim().to_lowercase(), host.trim().to_string());
+        }
+        None => {
+          mapped_proxies.insert("http".to_string(), part.to_string());
+          mapped_proxies.insert("https".to_string(), part.to_string());
+        }
+      }
+    }
+    Ok(mapped_proxies)
   }
-
-  Ok(mapped_proxies)
+  #[cfg(not(windows))]
+  {
+    Ok(HashMap::new())
+  }
 }
