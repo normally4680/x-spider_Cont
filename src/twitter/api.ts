@@ -41,6 +41,28 @@ function ensureResponse(response: Response) {
   }
 }
 
+function unescapePageData(html: string): string {
+  return html
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    )
+    .replace(/\\\//g, '/')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\');
+}
+
+function extractFirst(html: string, patterns: RegExp[]): string | null {
+  const unescaped = unescapePageData(html);
+  const candidates = unescaped === html ? [html] : [unescaped, html];
+  for (const text of candidates) {
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      if (match) return match[1];
+    }
+  }
+  return null;
+}
+
 export async function getAccountInfo(
   cookieStringOverride?: string,
 ): Promise<TwitterAccountInfo> {
@@ -54,15 +76,21 @@ export async function getAccountInfo(
   });
   ensureResponse(res);
   const html = res.body as string;
-  const nameMatch = html.match(/"screen_name":"(.*?)"/);
-  if (nameMatch === null) throw new Error('Cannot find name in response');
 
-  const avatarMatch = html.match(/"profile_image_url_https":"(.*?)"/);
-  if (avatarMatch === null) throw new Error('Cannot find avatar in response');
+  // 页面数据可能被 JSON 转义一次（\"screen_name\":\"...\"），先反转义再匹配
+  const screenName = extractFirst(html, [/"screen_name":"(.*?)"/]);
+  if (screenName === null) throw new Error('Cannot find name in response');
+
+  const avatar = extractFirst(html, [
+    /"profile_image_url_https":"(.*?)"/,
+    /"avatar":\{"image_url":"(.*?)"\}/,
+    /"image_url":"(.*?)"/,
+  ]);
+  if (avatar === null) throw new Error('Cannot find avatar in response');
 
   return {
-    screenName: nameMatch[1],
-    avatar: avatarMatch[1],
+    screenName,
+    avatar,
   };
 }
 
@@ -335,7 +363,7 @@ export async function getUserMedias(
     };
   }
 
-  log.info('twitterPosts', twitterPosts);
+  log.debug('twitterPosts', twitterPosts);
 
   const nextCursor = extractNextCursor(pathToInstructions, resp.body);
 
@@ -480,7 +508,7 @@ export async function getUserTweets(
     };
   }
 
-  log.info('twitterPosts', twitterPosts);
+  log.debug('twitterPosts', twitterPosts);
 
   return {
     twitterPosts,
