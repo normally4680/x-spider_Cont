@@ -92,7 +92,12 @@ async function requestInternal(
   });
 
   const endTs = Date.now() - startTs;
-  log.info(`RES_${reqId}(+${endTs}ms)`, res.status, url, res);
+  log.info(
+    `RES_${reqId}(+${endTs}ms)`,
+    res.status,
+    url,
+    typeof res.body === 'string' ? `body=${res.body.length}` : '',
+  );
 
   return res;
 }

@@ -26,6 +26,7 @@ export const Settings: React.FC = () => {
           }}
           label="保存路径"
           settingKey="saveDirBase"
+          description="修改只对之后新添加的下载生效，正在抓取或排队中的批次仍会保存到原路径"
         >
           <SavePathSelector required />
         </Item>

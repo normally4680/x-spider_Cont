@@ -140,7 +140,7 @@ class Aria2 {
       return;
     }
 
-    this.#log?.info('Ws received:', data);
+    this.#log?.debug('Ws received:', data);
 
     if (data.id) {
       const id = Number(data.id);
@@ -161,7 +161,7 @@ class Aria2 {
   }
 
   async #onAriaEvent(method: string, gid: string) {
-    this.#log?.info(`Received event method=${method} gid=${gid}`);
+    this.#log?.debug(`Received event method=${method} gid=${gid}`);
     switch (method) {
       case 'aria2.onDownloadStart':
         this.onDownloadStart.emit(gid);
@@ -232,7 +232,7 @@ class Aria2 {
           reject(err);
           return;
         }
-        this.#log?.info(`Return ${method} id=${id}`, data.result);
+        this.#log?.debug(`Return ${method} id=${id}`, data.result);
         resolve(data.result);
       });
     });

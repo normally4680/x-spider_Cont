@@ -12,8 +12,14 @@ import { AriaStatus, aria2 } from '../utils/aria2';
 import { getUserMedias, getUserTweets } from '../twitter/api';
 import { useSettingsStore } from './settings';
 import { getDownloadUrl } from '../twitter/utils';
-import { resolveVariables } from '../utils/file-name-template';
+import {
+  MAX_FILE_NAME_LENGTH,
+  MAX_FULL_PATH_LENGTH,
+  resolveVariables,
+  truncateFileName,
+} from '../utils/file-name-template';
 import { FileNameTemplateData } from '../interfaces/FileNameTemplateData';
+import { Settings } from '../interfaces/Settings';
 import dayjs from 'dayjs';
 import { notification as antNotification } from 'antd';
 
@@ -35,43 +41,59 @@ async function mergeAriaStatusToDownloadTask(
   oldTask: DownloadTask,
   now = Date.now(),
 ): Promise<DownloadTask> {
-  return {
+  const filePath = ariaStatus.files?.[0]?.path;
+  const nextTask: DownloadTask = {
     ...oldTask,
     gid: ariaStatus.gid,
     status: ariaStatus.status,
     completeSize: Number(ariaStatus.completedLength),
     totalSize: Number(ariaStatus.totalLength),
-    fileName: await path.basename(ariaStatus.files[0].path),
+    fileName: filePath ? await path.basename(filePath) : oldTask.fileName,
     error: ariaStatus.errorMessage,
     dir: ariaStatus.dir,
     updatedAt: now,
   };
+  // 状态没有实际变化时返回原对象，避免高频轮询触发整表重渲染
+  const unchanged =
+    nextTask.fileName === oldTask.fileName &&
+    nextTask.status === oldTask.status &&
+    nextTask.completeSize === oldTask.completeSize &&
+    nextTask.totalSize === oldTask.totalSize &&
+    nextTask.error === oldTask.error &&
+    nextTask.dir === oldTask.dir;
+  return unchanged ? oldTask : nextTask;
 }
 
-async function prepareDownloadTask({
-  post,
-  media,
-}: CreateDownloadTaskParams): Promise<DownloadTask> {
-  const settings = useSettingsStore.getState();
+async function prepareDownloadTask(
+  { post, media }: CreateDownloadTaskParams,
+  downloadSettings: Settings['download'] = useSettingsStore.getState().download,
+): Promise<DownloadTask> {
   const downloadUrl = getDownloadUrl(media);
-  log().info('downloadUrl', downloadUrl);
+  log().debug('downloadUrl', downloadUrl);
   const templateData: FileNameTemplateData = {
     media,
     post,
   };
-  const resolvedDirName = settings.download.dirTemplate
-    ? resolveVariables(settings.download.dirTemplate, templateData)
+  const resolvedDirName = downloadSettings.dirTemplate
+    ? resolveVariables(downloadSettings.dirTemplate, templateData)
     : '';
-  log().info('resolved dirName', resolvedDirName);
-  const dir = await path.join(settings.download.saveDirBase, resolvedDirName);
-  log().info('resolved dir', dir);
+  log().debug('resolved dirName', resolvedDirName);
+  const dir = await path.join(downloadSettings.saveDirBase, resolvedDirName);
+  log().debug('resolved dir', dir);
 
-  const fileName = resolveVariables(
-    settings.download.fileNameTemplate,
+  const rawFileName = resolveVariables(
+    downloadSettings.fileNameTemplate,
     templateData,
   );
+  const fileName = truncateFileName(
+    rawFileName,
+    Math.min(
+      MAX_FILE_NAME_LENGTH,
+      Math.max(MAX_FULL_PATH_LENGTH - dir.length - 1, 40),
+    ),
+  );
 
-  log().info('resolved fileName', fileName);
+  log().debug('resolved fileName', fileName);
 
   const task: DownloadTask = {
     gid: '',
@@ -103,6 +125,7 @@ export interface DownloadStore {
   createDownloadTask: (params: CreateDownloadTaskParams) => Promise<void>;
   batchCreateDownloadTask: (
     paramsList: CreateDownloadTaskParams[],
+    downloadSettings?: Settings['download'],
   ) => Promise<void>;
   pauseDownloadTask: (gid: string) => Promise<void>;
   pauseAllDownloadTask: () => Promise<void>;
@@ -183,11 +206,13 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
       downloadTasks: newTasks,
     });
   },
-  batchCreateDownloadTask: async (paramsList) => {
+  batchCreateDownloadTask: async (paramsList, downloadSettings) => {
+    const settingsSnapshot =
+      downloadSettings ?? useSettingsStore.getState().download;
     const tasks: DownloadTask[] = [];
 
     for (const params of paramsList) {
-      const task = await prepareDownloadTask(params);
+      const task = await prepareDownloadTask(params, settingsSnapshot);
       tasks.push(task);
     }
 
@@ -363,6 +388,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
           status: 'waiting',
           completeCount: 0,
           skipCount: 0,
+          downloadSettings: { ...useSettingsStore.getState().download },
         },
       ],
     });
@@ -394,7 +420,10 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
 
   const { batchCreateDownloadTask, updateCreationTask } =
     useDownloadStore.getState();
-  const settings = useSettingsStore.getState();
+  // 整批任务沿用创建任务时的下载设置，中途修改保存路径不影响本批次
+  const downloadSettings = task.downloadSettings ?? {
+    ...useSettingsStore.getState().download,
+  };
 
   let completeCount = 0;
   let skipCount = 0;
@@ -418,9 +447,22 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
     log().info('CreationTask fetching', nextCursor);
     const { twitterPosts, cursor } = await getListFn(user.id, nextCursor);
     if (abortSignal.aborted) break;
+    log().info('Page fetched', {
+      count: twitterPosts.length,
+      cursor,
+    });
+    // 游标不前进或返回空页仍带游标时终止，避免无限空转
+    if (cursor !== null && cursor === nextCursor) {
+      log().warn('Pagination cursor did not advance, stop creation task');
+      break;
+    }
+    if (cursor !== null && twitterPosts.length === 0) {
+      log().warn('Empty page with cursor returned, stop creation task');
+      break;
+    }
     nextCursor = cursor;
     now = R.last(twitterPosts)?.createdAt || now;
-    log().info('Now', now.format('YYYY-MM-DD'), 'next cursor', nextCursor);
+    log().debug('Now', now.format('YYYY-MM-DD'), 'next cursor', nextCursor);
     const filteredPosts = twitterPosts.filter(
       R.allPass([
         (post) => (post.medias ? post.medias.length >= 0 : false),
@@ -438,7 +480,7 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
     const filteredCount =
       getMediaCounts(twitterPosts) - getMediaCounts(filteredPosts);
     skipCount += filteredCount;
-    log().info('FilteredPosts', filteredPosts);
+    log().debug('FilteredPosts', filteredPosts);
 
     if (filteredPosts.length === 0) {
       updateCreationTask({
@@ -461,13 +503,16 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
         ]),
       );
 
-      log().info('FilteredMedias', filteredMedias);
+      log().debug('FilteredMedias', filteredMedias);
       for (const media of filteredMedias) {
-        const task = await prepareDownloadTask({ post, media });
-        log().info('Prepared download task', task);
+        const task = await prepareDownloadTask(
+          { post, media },
+          downloadSettings,
+        );
+        log().debug('Prepared download task', task);
         const filePath = await path.join(task.dir, task.fileName);
-        log().info('Resolved file path', filePath);
-        if (settings.download.sameFileSkip && (await fs.exists(filePath))) {
+        log().debug('Resolved file path', filePath);
+        if (downloadSettings.sameFileSkip && (await fs.exists(filePath))) {
           skipCount++;
           log().info('Skip because sameFileSkip', media);
           continue;
@@ -479,7 +524,7 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
       }
     }
 
-    log().info('Params', paramsList);
+    log().debug('Params', paramsList);
 
     if (paramsList.length === 0) {
       updateCreationTask({
@@ -490,7 +535,7 @@ async function runCreationTask(task: CreationTask, abortSignal: AbortSignal) {
       continue;
     }
 
-    await batchCreateDownloadTask(paramsList);
+    await batchCreateDownloadTask(paramsList, downloadSettings);
     completeCount += paramsList.length;
     updateCreationTask({
       ...task,
@@ -559,30 +604,36 @@ scheduleCreationTasks();
 const INTERVAL = 500;
 // Auto sync tasks
 async function scheduleAutoSyncTasks() {
-  const ids = useDownloadStore.getState().autoSyncTaskIds;
-  if (ids.length === 0) {
-    setTimeout(scheduleAutoSyncTasks, INTERVAL);
-    return;
-  }
-
-  const now = Date.now();
-  const resultMap = await aria2.tellStatus(ids);
-  const { downloadTasks, batchUpdateDownloadTasks } =
-    useDownloadStore.getState();
-  const newTasks = await Promise.all(
-    downloadTasks.map<Promise<DownloadTask>>(async (oldTask) => {
-      // Do not update status after someone updated it during query
-      if (oldTask.updatedAt > now) return oldTask;
-      if (!resultMap[oldTask.gid]) return oldTask;
-      return mergeAriaStatusToDownloadTask(
-        resultMap[oldTask.gid],
-        oldTask,
-        now,
+  try {
+    const ids = useDownloadStore.getState().autoSyncTaskIds;
+    if (ids.length > 0) {
+      const now = Date.now();
+      const resultMap = await aria2.tellStatus(ids);
+      const { downloadTasks, batchUpdateDownloadTasks } =
+        useDownloadStore.getState();
+      let changed = false;
+      const newTasks = await Promise.all(
+        downloadTasks.map<Promise<DownloadTask>>(async (oldTask) => {
+          // Do not update status after someone updated it during query
+          if (oldTask.updatedAt > now) return oldTask;
+          if (!resultMap[oldTask.gid]) return oldTask;
+          const merged = await mergeAriaStatusToDownloadTask(
+            resultMap[oldTask.gid],
+            oldTask,
+            now,
+          );
+          if (merged !== oldTask) changed = true;
+          return merged;
+        }),
       );
-    }),
-  );
 
-  batchUpdateDownloadTasks(newTasks);
+      if (changed) {
+        batchUpdateDownloadTasks(newTasks);
+      }
+    }
+  } catch (err) {
+    log().warn('Auto sync task status failed', err);
+  }
 
   setTimeout(scheduleAutoSyncTasks, INTERVAL);
 }

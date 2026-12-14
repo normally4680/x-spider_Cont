@@ -6,6 +6,14 @@
 const filenameReservedRegex = () => /[<>:"/\\|?*\u0000-\u001F]/;
 const windowsReservedNameRegex = () => /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
+// 零宽/变体选择符等不可见字符，保留 U+200D（避免拆散 emoji 组合）
+const invisibleCharRegex =
+  // 变体选择符本身就是组合字符，这里就是要命中它们，故豁免该规则
+  // eslint-disable-next-line no-misleading-character-class
+  /[\u00AD\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/gu;
+
+export const stripInvisible = (s: string) => s.replace(invisibleCharRegex, '');
+
 export function unicodeCharAt(string: string, index: number) {
   const first = string.charCodeAt(index);
   let second: number;
@@ -59,10 +67,14 @@ export function unicodeSplit(str: string) {
 }
 
 export function unicodeFilenamify(str: string) {
-  if (windowsReservedNameRegex().test(str)) {
-    return str + '!';
+  const cleaned = stripInvisible(str)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (windowsReservedNameRegex().test(cleaned)) {
+    return cleaned + '!';
   }
-  return unicodeSplit(str)
+  return unicodeSplit(cleaned)
     .map((char) => {
       if (filenameReservedRegex().test(char)) {
         return '!';

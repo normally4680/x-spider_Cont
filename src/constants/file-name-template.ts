@@ -6,7 +6,7 @@ import { FileNameTemplateData } from '../interfaces/FileNameTemplateData';
 import MediaType from '../enums/MediaType';
 import { getDownloadUrl } from '../twitter/utils';
 import dayjs from 'dayjs';
-import { unicodeSubstring } from '../utils/unicode';
+import { stripInvisible, unicodeSubstring } from '../utils/unicode';
 
 export const EXAMPLE_USER: Required<TwitterUser> = {
   avatar:
@@ -134,7 +134,7 @@ export const REPLACER_MAP: Record<
       const paramTrim = Number(params.t);
       const trimLen = Number.isNaN(paramTrim) ? 32 : Math.floor(paramTrim);
       return data.post.fullText
-        ? unicodeSubstring(data.post.fullText, 0, trimLen)
+        ? unicodeSubstring(stripInvisible(data.post.fullText), 0, trimLen)
         : '';
     },
   },

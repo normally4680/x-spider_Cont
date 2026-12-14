@@ -2,7 +2,13 @@
 import { dialog } from '@tauri-apps/api';
 import { Button } from 'antd';
 import * as R from 'ramda';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { FixedSizeList } from 'react-window';
 import { DownloadTask } from '../../interfaces/DownloadTask';
 import { useDownloadStore } from '../../stores/download';
@@ -63,6 +69,18 @@ export const DownloadList: React.FC<DownloadListProps> = ({
   const tasks = useMemo(() => {
     return filterTasks(downloadTasks);
   }, [downloadTasks, filterTasks]);
+
+  // 列表为空时不会再触发 onItemsRendered，主动清空轮询目标
+  useEffect(() => {
+    if (tasks.length === 0) {
+      onInScreenTasksChanged?.([]);
+    }
+  }, [tasks.length, onInScreenTasksChanged]);
+
+  // 离开页面时停止自动刷新
+  useEffect(() => {
+    return () => onInScreenTasksChanged?.([]);
+  }, [onInScreenTasksChanged]);
 
   const pauseAll = async () => {
     await pauseAllDownloadTask();

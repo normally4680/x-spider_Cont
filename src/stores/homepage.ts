@@ -187,11 +187,17 @@ export const useHomepageStore = create<HomepageStore>((set, get) => ({
         return;
       }
 
+      const nextCursor =
+        cursor !== null &&
+        (cursor === postList.cursor || twitterPosts.length === 0)
+          ? null
+          : cursor;
+
       set({
         postList: {
           loading: false,
           list: (postList.list || []).concat(twitterPosts),
-          cursor,
+          cursor: nextCursor,
         },
       });
     } catch (err: any) {

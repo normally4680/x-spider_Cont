@@ -36,6 +36,7 @@ export const InfiniteScroll: React.FC<InfiniteScrollProps> = ({
     let shouldContinueRequest =
       el.scrollHeight - el.scrollTop <= el.clientHeight + thresholdReal;
 
+    let lastScrollHeight = -1;
     while (shouldContinueRequest && !unmountedRef.current) {
       loadingRef.current = true;
 
@@ -44,6 +45,11 @@ export const InfiniteScroll: React.FC<InfiniteScrollProps> = ({
       } finally {
         loadingRef.current = false;
       }
+      // 内容没有增长时不继续请求，避免游标不前进导致的死循环
+      if (el.scrollHeight === lastScrollHeight) {
+        break;
+      }
+      lastScrollHeight = el.scrollHeight;
       shouldContinueRequest =
         paramRef.current.hasMore &&
         el.scrollHeight - el.scrollTop <= el.clientHeight + thresholdReal;
