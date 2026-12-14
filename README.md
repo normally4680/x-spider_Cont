@@ -1,38 +1,38 @@
-【停止维护说明】
+# X-Spider（个人维护 Fork）
 
-由于个人规划，该软件停止维护，如果有需要可以尝试一下付费版本，付费版本整体加强了开源版本的各种功能，稳定性更强，可定制化程度更高，欢迎大家尝试：<https://bh.keli.moe/>
+> 本项目 Fork 自 [MiningCattiva/x-spider](https://github.com/MiningCattiva/x-spider)。原作者已停止维护，
+> 本仓库在原项目基础上修复了失效的登录/解析逻辑和若干稳定性问题，仅供个人自用。
+> 代码遵循原项目的 GPL-3.0 许可。
 
-# X-Spider
-
-[![版本](https://img.shields.io/github/v/release/MiningCattiva/x-spider?label=%E7%89%88%E6%9C%AC)](https://github.com/MiningCattiva/x-spider/releases)
-[![下载数](https://img.shields.io/github/downloads/MiningCattiva/x-spider/total?style=flat&label=%E4%B8%8B%E8%BD%BD%E6%95%B0)](https://github.com/MiningCattiva/x-spider/releases)
-![操作系统](https://img.shields.io/badge/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F-Windows-yellow)
-[![爱发电](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2FMiningCattiva%2Fsponsors%2Fraw%2Fmain%2Fsponsors.json&query=%24.count&suffix=%E4%BA%BA&label=%E7%88%B1%E5%8F%91%E7%94%B5&color=%23926be5)
-](https://afdian.net/a/moyuscript)
-
-
-一个推特媒体（图片、视频）下载器。
-
-## 下载
-
-[Releases](https://github.com/MiningCattiva/x-spider/releases/latest)
+一个推特（X）媒体（图片、视频）下载器。
 
 ## 功能
 
-- 媒体过滤器（如指定下载日期范围）
-- 跳过已下载文件
-- 可配置文件名、保存路径格式
-- 手动、自动代理
 - Cookie 登录
+- 按用户抓取全部媒体，支持日期范围、媒体类型过滤
+- 下载管理：队列、暂停/继续、失败重试、跳过已下载文件
+- 可配置保存目录、文件夹与文件名模板（支持推文 ID、日期、正文等变量）
+- 基于 aria2 多线程下载
+- 支持自定义代理 / 系统代理
 
-## 软件截图
+## 与原版的差异（本地修复）
 
-![screenshot-homepage](./assets/screenshot-homepage.jpg)
+- 适配 x.com 新版页面数据格式，修复登录后提示「获取账号信息失败 / 无法登录」
+- 过滤推文中的不可见字符（变体选择符等）并限制文件名/路径长度，避免超长路径导致下载失败
+- 保存目录按下载批次快照：抓取或排队过程中修改目录，不会让后续任务「搬家」
+- 增加分页游标防护、降低轮询与日志开销，缓解大量任务长时间运行后界面卡死
 
-![screenshot-settings](./assets/screenshot-settings.jpg)
+## 构建
 
-![screenshot-downloading](./assets/screenshot-downloading.jpg)
+需要 Node.js 18+、Rust（MSVC 工具链）和 WebView2。
 
-## 给猫猫喂口红色莓果
+```bash
+pnpm install
+pnpm tauri build
+```
 
-[爱发电](https://afdian.net/a/moyuscript)
+运行打包产物时，`aria2c.exe` 需要与 `X-Spider.exe` 放在同一目录。
+
+## 许可证
+
+GPL-3.0-only（同原项目）。
