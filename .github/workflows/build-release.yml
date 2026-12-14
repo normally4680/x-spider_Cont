@@ -1,0 +1,95 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v2.2.2-fixed.2"
+        required: true
+        type: string
+      name:
+        description: "Release title (optional, defaults to tag)"
+        required: false
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build NSIS installer
+        run: pnpm tauri build --bundles nsis
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $out = "release-assets"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "src-tauri/target/release/X-Spider.exe" $out
+          Copy-Item "src-tauri/binaries/aria2c-x86_64-pc-windows-msvc.exe" "$out/aria2c.exe"
+          Copy-Item "src-tauri/target/release/bundle/nsis/X-Spider_${version}_x64-setup.exe" $out
+          Compress-Archive -Path "$out/X-Spider.exe", "$out/aria2c.exe" `
+            -DestinationPath "X-Spider_${version}_x64_portable.zip" -Force
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: ${{ inputs.name || inputs.tag }}
+          prerelease: ${{ inputs.prerelease }}
+          draft: false
+          generate_release_notes: false
+          body: |
+            基于 [MiningCattiva/x-spider](https://github.com/MiningCattiva/x-spider) 的个人维护版本（原项目已停止维护），代码见 `master` 分支。
+
+            ## 修复内容
+
+            - 适配 x.com 新版页面数据格式，修复登录后提示「获取账号信息失败 / 无法登录」
+            - 过滤推文中的不可见字符（变体选择符等）并限制文件名/路径长度，修复超长路径导致的下载失败
+            - 保存目录按下载批次快照：抓取或排队过程中修改目录，不会让后续任务「搬家」
+            - 增加分页游标防护、降低轮询与日志开销，缓解大量任务长时间运行后界面卡死
+
+            ## 使用说明
+
+            - **安装版**：运行 `X-Spider_*_x64-setup.exe` 安装即可。
+            - **绿色版**：解压后保持 `X-Spider.exe` 与 `aria2c.exe` 在同一目录，双击 `X-Spider.exe` 运行。
+            - 新旧版本共用配置目录 `%APPDATA%\x-spider`，原有 Cookie 与设置可直接沿用。
+          files: |
+            release-assets/X-Spider_*_x64-setup.exe
+            X-Spider_*_x64_portable.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
